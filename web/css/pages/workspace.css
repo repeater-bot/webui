@@ -541,4 +541,322 @@
   }
 
   .ws-status-path.is-dirty { color: var(--warning); }
+
+  /* ---------- SQLite 控制台 ---------- */
+  .ws-preview.is-sqlite {
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 0;
+  }
+
+  .ws-sqlite {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-panel);
+  }
+
+  .ws-sqlite-head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--gap-sm);
+    padding: 6px var(--gap);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .ws-sqlite-path {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 46%;
+  }
+
+  .ws-sqlite-session {
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+  }
+
+  .ws-sqlite-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-sm);
+    padding: var(--gap);
+    overflow: auto;
+  }
+
+  .ws-sqlite-input {
+    min-height: 110px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+  }
+
+  .ws-sqlite-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-sm);
+  }
+
+  .ws-sqlite-output {
+    flex: 0 1 auto;
+    min-height: 120px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .ws-sqlite-hint { padding: 8px 0; }
+
+  .ws-sqlite-error {
+    padding: 8px 10px;
+    border: 1px solid var(--danger);
+    border-left: 3px solid var(--danger);
+    background: var(--danger-light);
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .ws-sqlite-ok {
+    padding: 8px 10px;
+    border-left: 3px solid var(--success);
+    background: var(--bg-code);
+    font-size: var(--fs-xs);
+  }
+
+  .ws-sqlite-scroll {
+    overflow: auto;
+    border: 1px solid var(--border);
+    max-height: 52vh;
+  }
+
+  .ws-sqlite-table {
+    border-collapse: collapse;
+    width: 100%;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+  }
+
+  .ws-sqlite-table th,
+  .ws-sqlite-table td {
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    white-space: nowrap;
+    max-width: 360px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ws-sqlite-table th {
+    position: sticky;
+    top: 0;
+    background: var(--bg-code);
+    color: var(--text-dim);
+    font-weight: 600;
+  }
+
+  .ws-sqlite-table td.is-null {
+    color: var(--text-dim);
+    font-style: italic;
+  }
+
+  .ws-sqlite-stats { margin-top: 2px; }
+
+  /* 管理对话框 */
+  .ws-sqlite-dialog-row {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-sm);
+  }
+
+  .ws-sqlite-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 320px;
+    overflow: auto;
+  }
+
+  .ws-sqlite-item {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-sm);
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+  }
+
+  .ws-sqlite-item-path {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-xs);
+  }
+
+  .ws-sqlite-item-id {
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+  }
+
+  .ws-sqlite-empty { padding: 6px 0; }
+
+  /* ---------- SQLite：文本 / 积木 切换 ---------- */
+  .ws-mode-switch {
+    display: inline-flex;
+    border: 1px solid var(--border);
+  }
+
+  .ws-mode-btn {
+    padding: 3px 10px;
+    font-size: var(--fs-xs);
+    font-family: inherit;
+    color: var(--text-dim);
+    background: var(--bg);
+    border: none;
+    cursor: pointer;
+  }
+
+  .ws-mode-btn + .ws-mode-btn { border-left: 1px solid var(--border); }
+
+  .ws-mode-btn:hover { color: var(--accent-hover); }
+
+  .ws-mode-btn.is-active {
+    background: var(--accent);
+    color: var(--text-invert);
+  }
+
+  .ws-mode-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* ---------- SQLite：积木编辑器 ---------- */
+  .ws-blocks {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .ws-block {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+  }
+
+  .ws-block.is-columns { border-left-color: #4a8f5b; }
+
+  .ws-block.is-preview {
+    flex-direction: column;
+    align-items: stretch;
+    border-left-color: var(--warning);
+  }
+
+  .ws-block-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-basis: 100%;
+  }
+
+  .ws-block-badge {
+    flex: none;
+    padding: 1px 8px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-invert);
+    background: var(--accent);
+  }
+
+  .ws-block.is-columns .ws-block-badge { background: #4a8f5b; }
+  .ws-block.is-preview .ws-block-badge { background: var(--warning); }
+
+  .ws-block-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .ws-block-label {
+    flex: none;
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+  }
+
+  .ws-block-input {
+    flex: 1;
+    min-width: 110px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+  }
+
+  .ws-block-select {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 78px;
+    font-size: var(--fs-xs);
+  }
+
+  /* .input/.select 默认 width:100%，在积木行里要把宽度交还给 flex */
+  .ws-block-field .ws-block-input { flex: 1 1 auto; min-width: 80px; }
+  .ws-block-field .ws-block-select { flex: 0 0 auto; width: auto; }
+
+  .ws-block-row .ws-block-input { flex: 1 1 0; min-width: 60px; }
+  .ws-block-row .ws-block-select { flex: 0 0 auto; width: auto; }
+  .ws-block-row .btn { flex: none; }
+
+  .ws-block-rows {
+    flex-basis: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .ws-block-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .ws-block-row .ws-block-input { flex: 1; }
+
+  .ws-block-eq {
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+  }
+
+  .ws-sql-preview {
+    margin: 0;
+    padding: 8px 10px;
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .ws-block-actions {
+    display: flex;
+    gap: 8px;
+  }
 }

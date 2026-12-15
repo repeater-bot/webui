@@ -18,7 +18,7 @@
 
   RPT.apiProgram = {
     branchs:         (uid)        => RPT.api.get(`${base}/branchs/${uid}`),
-    nowBranch:       (uid)        => RPT.api.get(`${base}/now_branch/${uid}`),
+    nowBranch:       (uid)        => RPT.api.get(`${base}/active/${uid}`),
     branchInfo:      (uid)        => RPT.api.get(`${base}/info/${uid}`),
     changeBranch:    (uid, newId) => RPT.api.put(`${base}/change/${uid}`, form({ new_branch_id: newId })),
     cloneBranch:     (uid, dstId) => RPT.api.put(`${base}/clone/${uid}`, form({ dst_branch_id: dstId })),

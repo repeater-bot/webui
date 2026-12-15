@@ -43,6 +43,10 @@
       ])
       state.branchs = Array.isArray(branchs) ? branchs : []
       state.currentBranch = String(nowBranch || '').trim()
+      /* 活动分支可能不在已保存列表里（如默认分支）：补进去，下拉框才不会空白 */
+      if (state.currentBranch && !state.branchs.includes(state.currentBranch)) {
+        state.branchs = [state.currentBranch, ...state.branchs]
+      }
       try { state.branchInfo = await RPT.apiProgram.branchInfo(state.userId) }
       catch { state.branchInfo = null }
     } catch (e) {

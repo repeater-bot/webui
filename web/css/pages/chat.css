@@ -35,7 +35,9 @@
     border: 1px solid var(--border);
   }
 
-  .chat-params .form-label {
+  .chat-params-spacer { flex: 1; }
+
+.chat-params .form-label {
     margin: 0;
     color: var(--text-dim);
     font-weight: 500;
@@ -206,6 +208,7 @@
 
   .chat-tool-args {
     margin: 0;
+    border: none;
     padding: 8px 10px;
     max-height: 260px;
     overflow: auto;
@@ -380,4 +383,86 @@
 
   .chat-buffer .reasoning { color: var(--warning); }
   .chat-buffer .content { color: var(--text); }
+
+  /* 参数 / 工具结果：都折叠在调用卡片里 */
+  .chat-tool-result,
+  .chat-tool-args-box {
+    border-top: 1px dashed var(--border);
+  }
+
+  .chat-tool-result > summary,
+  .chat-tool-args-box > summary {
+    padding: 6px 10px;
+    cursor: pointer;
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    user-select: none;
+    list-style: none;
+  }
+
+  .chat-tool-result > summary::-webkit-details-marker,
+  .chat-tool-args-box > summary::-webkit-details-marker { display: none; }
+
+  .chat-tool-result > summary::before,
+  .chat-tool-args-box > summary::before {
+    content: "▸";
+    display: inline-block;
+    margin-right: 6px;
+    transition: transform var(--transition);
+  }
+
+  .chat-tool-result[open] > summary::before,
+  .chat-tool-args-box[open] > summary::before { transform: rotate(90deg); }
+
+  .chat-tool-result > summary:hover,
+  .chat-tool-args-box > summary:hover { color: var(--accent-hover); }
+
+  .chat-tool-result-body {
+    margin: 0;
+    padding: 8px 10px;
+    max-height: 260px;
+    overflow: auto;
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .chat-tool-ok {
+    margin-left: auto;
+    padding: 0 6px;
+    font-size: var(--fs-xs);
+    color: var(--success);
+    border: 1px solid var(--success);
+  }
+
+  /* 消息头索引（Context 页用） */
+  .chat-msg-index {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    color: var(--text-dim);
+    opacity: 0.7;
+  }
+
+  /* 历史上下文标记 */
+  .chat-msg-tag.is-history {
+    color: var(--accent-hover);
+    border-color: var(--accent);
+  }
+
+  /* 可点击的消息（Context 页打开详情） */
+  .chat-msg.is-clickable { cursor: pointer; }
+  .chat-msg.is-clickable:hover .chat-msg-body { border-left-color: var(--accent); }
+  .chat-msg.is-clickable:hover .chat-msg-head { color: var(--text); }
+
+  /* 折叠区里的“详情”链接 */
+  .chat-link {
+    margin-left: var(--gap-sm);
+    cursor: pointer;
+    color: var(--accent-hover);
+    text-decoration: underline;
+  }
 }

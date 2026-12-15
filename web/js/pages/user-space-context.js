@@ -1,6 +1,9 @@
 /*
  * Context 子页面
- * 完整实现：分支管理、对话列表、详情（展示全部字段）、注入 / 重写 / 撤回 / 角色映射
+ * - 分支管理
+ * - 对话流：和 Chat 一样的显示模式（气泡 / reasoning 折叠 / markdown / 工具调用卡片）
+ * - 点击任意消息在弹窗里查看全部字段、编辑 content
+ * - 注入 / 重写 / 撤回 / 角色映射
  */
 
 (function () {
@@ -11,17 +14,16 @@
   /* ---------- 状态 ---------- */
   const state = {
     userId: '',
-    context: [],
+    context: [],       // /userdata/context/get 的原始条目
+    messages: [],      // 转成气泡后的消息（工具结果已折叠）
     length: null,
     branchs: [],
     currentBranch: '',
     branchInfo: null,
     selectedIndex: null,
+    chatEl: null,
+    detailModal: null,
   }
-
-  /* 列表 / 详情容器的引用：切换选中项时只重建详情，列表保持滚动位置 */
-  let listBodyEl = null
-  let detailBodyEl = null
 
   /* 字段展示顺序与中文说明 */
   const FIELD_LABELS = {
@@ -56,28 +58,6 @@
       return
     }
     RPT.notify.toast('当前浏览器不支持剪贴板', 'warning')
-  }
-
-  function summarize(unit) {
-    if (!unit) return ''
-
-    const parts = []
-    const c = unit.content
-
-    if (typeof c === 'string') {
-      if (c) parts.push(c.replace(/\s+/g, ' ').slice(0, 120))
-    } else if (Array.isArray(c)) {
-      const texts = c.filter((b) => b && b.type === 'text').map((b) => b.text).join(' ')
-      parts.push(texts.slice(0, 100) || '')
-      parts.push(`[多模态 ${c.length} 块]`)
-    }
-
-    if (unit.reasoning_content) parts.push(`[reasoning ${unit.reasoning_content.length} 字]`)
-    if (unit.tool_calls) parts.push(`[tool_calls ${unit.tool_calls.length}]`)
-    if (unit.tool_call_id) parts.push('[tool_call_id]')
-    if (unit.prefix) parts.push('[prefix]')
-
-    return parts.filter(Boolean).join(' ')
   }
 
   /* 值的简短描述 */
@@ -137,6 +117,10 @@
   }
 
   /* ---------- 数据加载 ---------- */
+  function rebuildMessages() {
+    state.messages = RPT.chatView.messagesFromContext(state.context)
+  }
+
   async function loadAll() {
     state.userId = currentUserId()
     if (!state.userId) {
@@ -155,7 +139,12 @@
       state.length = length
       state.branchs = Array.isArray(branchs) ? branchs : []
       state.currentBranch = String(nowBranch || '').trim()
+      /* 活动分支可能不在已保存列表里（如默认分支）：补进去，下拉框才不会空白 */
+      if (state.currentBranch && !state.branchs.includes(state.currentBranch)) {
+        state.branchs = [state.currentBranch, ...state.branchs]
+      }
       state.selectedIndex = null
+      rebuildMessages()
 
       try {
         state.branchInfo = await RPT.apiContext.branchInfo(state.userId)
@@ -163,6 +152,7 @@
     } catch (e) {
       RPT.notify.error(e)
       state.context = []
+      state.messages = []
       state.branchs = []
     }
 
@@ -176,6 +166,8 @@
       if (state.selectedIndex !== null && state.selectedIndex >= state.context.length) {
         state.selectedIndex = null
       }
+      rebuildMessages()
+      closeDetailModal()
       render()
     } catch (e) {
       RPT.notify.error(e)
@@ -378,53 +370,7 @@
     ])
   }
 
-  /* ---------- 渲染：左侧列表 ---------- */
-  function renderList() {
-    const body = div({ class: 'context-panel-body', dataset: { panel: 'ctx-list' } })
-
-    if (state.context.length === 0) {
-      body.appendChild(div({ class: 'empty' }, ['暂无上下文']))
-      return body
-    }
-
-    state.context.forEach((unit, index) => {
-      const item = div({
-        class: ['ctx-item', index === state.selectedIndex ? 'active' : ''],
-        dataset: { index: String(index) },
-        onClick: () => selectItem(index),
-      }, [
-        span({ class: 'ctx-item-index' }, [`${index}`]),
-        span({ class: 'ctx-item-role' }, [String(unit.role)]),
-        unit.role_name ? span({ class: 'ctx-item-tag' }, [unit.role_name]) : null,
-        unit.prefix ? span({ class: 'ctx-item-tag' }, ['prefix']) : null,
-        unit.tool_calls ? span({ class: 'ctx-item-tag' }, ['tool_calls']) : null,
-        unit.tool_call_id ? span({ class: 'ctx-item-tag' }, ['tool_call_id']) : null,
-        span({ class: 'ctx-item-summary' }, [summarize(unit)]),
-      ])
-      body.appendChild(item)
-    })
-
-    return body
-  }
-
-  /* 切换选中项：只更新高亮 + 重建详情，列表不重建（滚动位置不丢） */
-  function selectItem(index) {
-    state.selectedIndex = index
-
-    if (listBodyEl) {
-      listBodyEl.querySelectorAll('.ctx-item').forEach((el) => {
-        el.classList.toggle('active', Number(el.dataset.index) === index)
-      })
-    }
-
-    const fresh = renderDetail()
-    if (detailBodyEl && detailBodyEl.parentNode) {
-      detailBodyEl.replaceWith(fresh)
-    }
-    detailBodyEl = fresh
-  }
-
-  /* ---------- 渲染：详情 ---------- */
+  /* ---------- 渲染：详情（弹窗） ---------- */
 
   /* 全部字段：已知字段按固定顺序，其余按原样追加 */
   function renderFields(unit) {
@@ -448,18 +394,8 @@
   }
 
   function renderDetail() {
-    const body = div({ class: 'context-panel-body', dataset: { panel: 'ctx-detail' } })
-
-    if (state.selectedIndex === null) {
-      body.appendChild(div({ class: 'empty' }, ['选择左侧一条查看详情']))
-      return body
-    }
-
     const unit = state.context[state.selectedIndex]
-    if (!unit) {
-      body.appendChild(div({ class: 'empty' }, ['无效索引']))
-      return body
-    }
+    if (!unit) return div({ class: 'empty' }, ['无效索引'])
 
     const isBlocks = Array.isArray(unit.content)
     const initial = isBlocks
@@ -504,7 +440,7 @@
       RPT.dom.el('pre', { class: 'ctx-raw' }, [jsonOf(unit)]),
     ])
 
-    const detail = div({ class: 'ctx-detail' }, [
+    return div({ class: 'ctx-detail' }, [
       head,
       renderFields(unit),
       div({ class: 'ctx-content-edit' }, [
@@ -517,8 +453,39 @@
       ]),
       raw,
     ])
+  }
 
-    body.appendChild(detail)
+  function openDetail(index) {
+    if (index === null || index === undefined) return
+    if (index < 0 || index >= state.context.length) return
+
+    state.selectedIndex = index
+    const unit = state.context[index]
+
+    const m = RPT.notify.modal({
+      title: `#${index} ${unit.role}`,
+      body: [renderDetail()],
+      footer: [button({ class: 'btn', onClick: () => m.close() }, ['关闭'])],
+    })
+    state.detailModal = m
+  }
+
+  function closeDetailModal() {
+    if (!state.detailModal) return
+    try { state.detailModal.close() } catch { /* 已关闭 */ }
+    state.detailModal = null
+  }
+
+  /* ---------- 渲染：对话流 ---------- */
+  function renderTranscript() {
+    const body = div({ class: 'context-chat' })
+
+    RPT.chatView.renderTranscript(body, state.messages, {
+      emptyText: '暂无上下文',
+      onClick: (e, unit) => openDetail(unit.index),
+      onOpenResult: (index) => openDetail(index),
+    })
+
     return body
   }
 
@@ -534,15 +501,13 @@
 
   /* ---------- 主渲染 ---------- */
   function render() {
-    /* 整页重建前记住滚动位置，重建后恢复（数据刷新时保持体验） */
-    const prevListScroll = listBodyEl ? listBodyEl.scrollTop : 0
-    const prevDetailScroll = detailBodyEl ? detailBodyEl.scrollTop : 0
+    /* 重建前记住滚动位置，重建后恢复 */
+    const prevScroll = state.chatEl ? state.chatEl.scrollTop : 0
 
     document.body.innerHTML = ''
 
     if (!state.userId) {
-      listBodyEl = null
-      detailBodyEl = null
+      state.chatEl = null
       const page = div({ class: 'subpage' }, [
         div({ class: 'placeholder' }, [
           div({ class: 'placeholder-title' }, ['未设置 user_id']),
@@ -566,36 +531,23 @@
       button({ class: 'btn btn-sm', onClick: reloadContext },               ['刷新']),
     ])
 
-    listBodyEl = renderList()
-    detailBodyEl = renderDetail()
-
-    const layout = div({ class: 'context-layout' }, [
-      div({ class: 'context-panel' }, [
-        div({ class: 'context-panel-header' }, [
-          span({}, [`对话列表（${state.context.length}）`]),
-          state.length ? span({ class: 'text-dim text-xs' }, [`共 ${RPT.format.number(state.length.context_length)} 条`]) : null,
-        ]),
-        listBodyEl,
-      ]),
-      div({ class: 'context-panel' }, [
-        div({ class: 'context-panel-header' }, [
-          span({}, ['详情']),
-          span({ class: 'text-dim text-xs' }, ['点击左侧任意一条查看全部字段']),
-        ]),
-        detailBodyEl,
-      ]),
+    const bar = div({ class: 'context-chat-bar' }, [
+      span({}, [`对话列表（${state.context.length}）`]),
+      state.length ? span({ class: 'text-dim text-xs' }, [`共 ${RPT.format.number(state.length.context_length)} 条`]) : null,
+      div({ class: 'subpage-spacer' }),
+      span({ class: 'text-dim text-xs' }, ['点击消息查看 / 编辑全部字段']),
     ])
+
+    state.chatEl = renderTranscript()
 
     const page = div({ class: 'subpage' }, [
       header,
-      div({ class: 'subpage-body' }, [layout]),
+      div({ class: 'subpage-body context-body' }, [bar, state.chatEl]),
       renderFooter(),
     ])
 
     document.body.appendChild(page)
-
-    listBodyEl.scrollTop = prevListScroll
-    detailBodyEl.scrollTop = prevDetailScroll
+    state.chatEl.scrollTop = prevScroll
   }
 
   /* ---------- 初始化 ---------- */

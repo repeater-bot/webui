@@ -21,7 +21,10 @@
     modelId: '',
     thinking: null,            // null / true / false
     stream: true,
-    messages: [],              // { role, roleName, content, reasoning, toolCalls, streaming }
+    messages: [],              // { role, roleName, content, reasoning, toolCalls, streaming, history }
+    messagesEl: null,          // 消息容器（载入历史 / 清空视图时重绘）
+    historyCount: 0,           // 已载入的历史条数
+    historyBtn: null,
     current: null,
     abortController: null,
     taskId: null,
@@ -36,14 +39,6 @@
    * 工具
    * ============================================================ */
 
-  function renderMarkdown(text) {
-    if (!text) return null
-    if (window.marked && typeof window.marked.parse === 'function') {
-      try { return window.marked.parse(text) } catch { /* fall through */ }
-    }
-    return null
-  }
-
   function newTaskId() {
     if (crypto.randomUUID) return crypto.randomUUID()
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -53,129 +48,13 @@
     })
   }
 
-  function stringifyContent(content) {
-    if (typeof content === 'string') return content
-    if (content == null) return ''
-
-    if (Array.isArray(content)) {
-      /* 纯字符串数组（工具响应的常见形态）：直接换行拼接 */
-      if (content.every((x) => typeof x === 'string')) return content.join('\n')
-
-      /* ContentBlock 数组：文本块取 text，其它块标注类型 */
-      if (content.every((x) => x && typeof x === 'object' && 'type' in x)) {
-        return content.map((b) => (b.type === 'text' ? (b.text || '') : `[${b.type}]`)).join('\n')
-      }
-    }
-
-    try { return JSON.stringify(content, null, 2) } catch { return String(content) }
-  }
-
-  /*
-   * 工具调用统一成 { id, type, name, arguments }
-   * - 流式 Delta：{ id, type, name, arguments, index }（扁平）
-   * - ContentUnit：{ id, type, function: { name, arguments } }（嵌套）
-   */
-  function normalizeToolCall(raw) {
-    const src = raw || {}
-    const fn = src.function || src
-    let args = fn.arguments
-    if (args !== null && args !== undefined && typeof args !== 'string') {
-      try { args = JSON.stringify(args) } catch { args = String(args) }
-    }
-    return {
-      id: src.id || '',
-      type: src.type || 'function',
-      name: fn.name || '',
-      arguments: args || '',
-    }
-  }
-
-  function normalizeToolCalls(list) {
-    return Array.isArray(list) ? list.map(normalizeToolCall) : []
-  }
-
-  /* 参数尽量格式化：能解析成 JSON 就缩进，不能就原样 */
-  function prettyArgs(text) {
-    if (!text) return ''
-    try { return JSON.stringify(JSON.parse(text), null, 2) } catch { return text }
-  }
+  /* ContentUnit / 工具调用归一化与消息渲染统一放在 ui/chat-view.js */
+  const chatView = RPT.chatView
+  const { stringifyContent, normalizeToolCall, normalizeToolCalls, isContentUnit } = chatView
 
   /* ============================================================
    * 消息渲染
    * ============================================================ */
-
-  function renderReasoning(unit) {
-    if (!unit.reasoning) return null
-    const box = div({ class: 'chat-reasoning' })
-    const head = div({ class: 'chat-reasoning-head' }, [
-      `思考过程（${unit.reasoning.length} 字）`,
-    ])
-    const body = div({ class: 'chat-reasoning-body' }, [unit.reasoning])
-
-    head.addEventListener('click', () => box.classList.toggle('open'))
-    box.appendChild(head)
-    box.appendChild(body)
-    return box
-  }
-
-  function renderToolCalls(unit) {
-    const calls = normalizeToolCalls(unit.toolCalls)
-    if (calls.length === 0) return null
-
-    const wrap = div({ class: 'chat-tools' })
-
-    for (const tc of calls) {
-      const args = prettyArgs(tc.arguments)
-      const body = RPT.dom.el('pre', { class: 'chat-tool-args' }, [args || '（无参数）'])
-
-      const head = div({ class: 'chat-tool-head' }, [
-        span({ class: 'chat-tool-badge' }, ['工具调用']),
-        span({ class: 'chat-tool-name' }, [tc.name || '(unknown)']),
-        tc.id ? span({ class: 'chat-tool-id', title: tc.id }, [tc.id]) : null,
-      ])
-
-      wrap.appendChild(div({ class: 'chat-tool' }, [head, body]))
-    }
-
-    return wrap
-  }
-
-  function renderMessage(unit) {
-    const msg = div({ class: ['chat-msg', unit.role] })
-
-    const head = div({ class: 'chat-msg-head' }, [
-      span({ class: ['chat-msg-role', unit.role] }, [unit.role]),
-      unit.roleName ? span({}, [unit.roleName]) : null,
-      unit.toolCallId ? span({ class: 'chat-msg-tag', title: 'tool_call_id' }, [unit.toolCallId]) : null,
-      unit.streaming ? span({ class: 'text-accent' }, [span({ class: 'status-dot is-live' }), '生成中']) : null,
-    ])
-    msg.appendChild(head)
-
-    const reasoning = renderReasoning(unit)
-    if (reasoning) msg.appendChild(reasoning)
-
-    /* 正文只放 content：工具调用单独成块，不混进正文 */
-    if (unit.content) {
-      const body = div({ class: 'chat-msg-body' })
-      if (unit.role === 'assistant') {
-        const html = renderMarkdown(unit.content)
-        if (html !== null) {
-          body.classList.add('chat-markdown')
-          body.innerHTML = html
-        } else {
-          body.textContent = unit.content
-        }
-      } else {
-        body.textContent = unit.content
-      }
-      msg.appendChild(body)
-    }
-
-    const tools = renderToolCalls(unit)
-    if (tools) msg.appendChild(tools)
-
-    return msg
-  }
 
   function renderMessages(container) {
     container.innerHTML = ''
@@ -184,7 +63,7 @@
       return
     }
     for (const unit of state.messages) {
-      container.appendChild(renderMessage(unit))
+      container.appendChild(chatView.renderMessage(unit))
     }
     container.scrollTop = container.scrollHeight
   }
@@ -221,17 +100,104 @@
       RPT.dom.el('option', { value: 'false' }, ['非流式']),
     ])
 
+    const historyBtn = button({ class: 'btn btn-sm', onClick: loadHistory }, [historyLabel()])
+    state.historyBtn = historyBtn
+
     return div({ class: 'chat-params' }, [
       span({ class: 'form-label' }, ['模型']),
       modelInput,
       thinkingSelect,
       streamSelect,
+      div({ class: 'chat-params-spacer' }),
+      historyBtn,
+      button({ class: 'btn btn-sm', onClick: clearView }, ['清空视图']),
     ])
   }
 
   /* ============================================================
-   * 发送
+   * 历史上下文
    * ============================================================ */
+
+  function historyLabel() {
+    return state.historyCount ? `载入历史（${state.historyCount}）` : '载入历史'
+  }
+
+  /* 从 /userdata/context/get 拿到该用户的上下文，转成和 Chat 一样的气泡 */
+  async function loadHistory() {
+    const user = uid()
+    if (!user) {
+      RPT.notify.toast('请先在顶栏设置 user_id', 'warning')
+      return
+    }
+
+    try {
+      const units = await RPT.apiContext.get(user)
+      const history = RPT.chatView.messagesFromContext(Array.isArray(units) ? units : [])
+      if (history.length === 0) {
+        RPT.notify.toast('该用户还没有历史上下文', 'info')
+        return
+      }
+
+      for (const unit of history) unit.history = true
+
+      /* 只替换历史部分，保留本次页面里正在看的对话 */
+      state.messages = history.concat(state.messages.filter((m) => !m.history))
+      state.historyCount = history.length
+      if (state.historyBtn) state.historyBtn.textContent = historyLabel()
+      renderMessages(state.messagesEl)
+      RPT.notify.toast(`已载入 ${history.length} 条历史上下文`, 'success')
+    } catch (e) {
+      RPT.notify.error(e)
+    }
+  }
+
+  /* 清空当前视图（不影响服务端 Context） */
+  function clearView() {
+    state.messages = []
+    state.historyCount = 0
+    state.current = null
+    if (state.historyBtn) state.historyBtn.textContent = historyLabel()
+    renderMessages(state.messagesEl)
+  }
+
+  /*
+   * 当前正在累积的 assistant 气泡。
+   * 一轮工具调用结束（收到 tool 响应）后会把当前气泡「封口」，
+   * 之后的 delta 会开一个新气泡——否则多轮内容会全部挤在第一条里，
+   * 而工具结果作为独立消息堆到列表最下面。
+   */
+  function currentAssistant() {
+    let unit = state.current
+    if (!unit || unit.closed) {
+      unit = {
+        role: 'assistant',
+        content: '',
+        reasoning: '',
+        toolCalls: [],
+        streaming: true,
+        closed: false,
+      }
+      state.current = unit
+      state.messages.push(unit)
+    }
+    return unit
+  }
+
+  /* 把 tool 响应挂到对应调用的 result 上；找不到（历史/异常数据）就返回 false */
+  function attachToolResult(toolCallId, payload) {
+    if (!toolCallId) return false
+
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const calls = state.messages[i].toolCalls || []
+      const hit = calls.find((call) => call.id && call.id === toolCallId)
+      if (hit) {
+        hit.result = payload
+        return true
+      }
+    }
+
+    return false
+  }
 
   async function sendMessage(text, inputEl, sendBtn, messagesEl) {
     if (!text.trim()) return
@@ -249,15 +215,8 @@
     const userMsg = { role: 'user', content: text }
     state.messages.push(userMsg)
 
-    const assistant = {
-      role: 'assistant',
-      content: '',
-      reasoning: '',
-      toolCalls: [],
-      streaming: true,
-    }
-    state.current = assistant
-    state.messages.push(assistant)
+    state.current = null
+    currentAssistant()
 
     renderMessages(messagesEl)
     inputEl.value = ''
@@ -280,11 +239,11 @@
     try {
       if (state.stream) {
         for await (const chunk of RPT.apiChat.stream(user, body, state.abortController.signal)) {
-          handleChunk(chunk, assistant, messagesEl)
+          handleChunk(chunk, messagesEl)
         }
       } else {
         const res = await RPT.apiChat.complete(user, body)
-        handleNonStreamResponse(res, assistant, messagesEl)
+        handleNonStreamResponse(res, messagesEl)
       }
     } catch (e) {
       if (e.name === 'AbortError') {
@@ -293,9 +252,17 @@
         RPT.notify.error(e)
       }
     } finally {
-      assistant.streaming = false
-      state.isGenerating = false
+      for (const unit of state.messages) {
+        if (unit.streaming) unit.streaming = false
+      }
+      /* 收尾时去掉没产生任何内容的空 assistant 气泡 */
+      state.messages = state.messages.filter((unit) => {
+        if (unit.role !== 'assistant') return true
+        const calls = unit.toolCalls || []
+        return !!(unit.content || unit.reasoning || calls.length > 0)
+      })
       state.current = null
+      state.isGenerating = false
       state.abortController = null
       sendBtn.disabled = false
       stopStatusPolling()
@@ -304,35 +271,39 @@
     }
   }
 
-  /*
-   * ContentUnit（Tool 响应）判定：
-   * - 一定带 role
-   * - 不带 Delta 专属字段（id / model / token_usage）
-   * 注意：ContentUnit 也带 created，所以不能拿 created 判断——
-   * 旧逻辑会把工具响应当成 Delta，把它的 content 拼进正文里，正文和工具调用就混在一起了
-   */
-  function isContentUnit(chunk) {
-    if (!chunk || typeof chunk !== 'object' || !chunk.role) return false
-    return !('id' in chunk) && !('model' in chunk) && !('token_usage' in chunk)
-  }
-
-  function handleChunk(chunk, assistant, messagesEl) {
+  function handleChunk(chunk, messagesEl) {
     if (!chunk || typeof chunk !== 'object') return
 
     if (isContentUnit(chunk)) {
+      const toolCallId = chunk.tool_call_id || ''
+      const payload = {
+        content: stringifyContent(chunk.content),
+        reasoning: typeof chunk.reasoning_content === 'string' ? chunk.reasoning_content : '',
+      }
+
+      /* tool 响应：折叠进对应的工具调用卡片，不再单独占一个气泡 */
+      if (chunk.role === 'tool' && attachToolResult(toolCallId, payload)) {
+        if (state.current) state.current.closed = true
+        renderMessages(messagesEl)
+        return
+      }
+
+      /* 其它 ContentUnit（assistant / 找不到对应调用的 tool）：仍作为独立消息 */
       state.messages.push({
         role: chunk.role,
         roleName: chunk.role_name,
-        content: stringifyContent(chunk.content),
-        reasoning: typeof chunk.reasoning_content === 'string' ? chunk.reasoning_content : '',
+        content: payload.content,
+        reasoning: payload.reasoning,
         toolCalls: normalizeToolCalls(chunk.tool_calls),
-        toolCallId: chunk.tool_call_id || '',
+        toolCallId,
       })
+      if (state.current) state.current.closed = true
       renderMessages(messagesEl)
       return
     }
 
     /* Delta：只吃字符串，避免数组被当成字符串拼进正文 */
+    const assistant = currentAssistant()
     if (typeof chunk.reasoning_content === 'string') assistant.reasoning += chunk.reasoning_content
     if (typeof chunk.content === 'string') assistant.content += chunk.content
 
@@ -356,20 +327,32 @@
     renderMessages(messagesEl)
   }
 
-  function handleNonStreamResponse(res, assistant, messagesEl) {
+  function handleNonStreamResponse(res, messagesEl) {
     if (res && res.context && Array.isArray(res.context.context_list)) {
+      /* 先把发送时预建的空 assistant 气泡去掉，避免列表顶部多一个空块 */
+      const idx = state.messages.indexOf(state.current)
+      if (idx >= 0 && state.current && !state.current.content && !state.current.reasoning &&
+          (state.current.toolCalls || []).length === 0) {
+        state.messages.splice(idx, 1)
+        state.current = null
+      }
+
       for (const unit of res.context.context_list) {
+        const content = stringifyContent(unit.content)
+
+        if (unit.role === 'tool' && attachToolResult(unit.tool_call_id || '', { content })) continue
+
         state.messages.push({
           role: unit.role,
           roleName: unit.role_name,
-          content: stringifyContent(unit.content),
+          content,
           reasoning: unit.reasoning_content || '',
           toolCalls: normalizeToolCalls(unit.tool_calls),
           toolCallId: unit.tool_call_id || '',
         })
       }
     } else {
-      assistant.content = stringifyContent(res && res.user_input)
+      currentAssistant().content = stringifyContent(res && res.user_input)
     }
     renderMessages(messagesEl)
   }
@@ -498,6 +481,7 @@
     state.userId = uid()
 
     const messagesEl = div({ class: 'chat-messages' })
+    state.messagesEl = messagesEl
 
     const inputEl = RPT.dom.el('textarea', {
       class: 'textarea chat-input',

@@ -80,6 +80,7 @@
     video: '视频',
     audio: '音频',
     pdf: 'PDF',
+    sqlite: 'SQLite',
     binary: '二进制',
   }
 
@@ -698,6 +699,7 @@
 
     items.push({ label: '新建文件', action: () => startInlineCreate('file', targetDir) })
     items.push({ label: '新建目录', action: () => startInlineCreate('dir', targetDir) })
+    items.push({ label: 'SQLite 数据库…', action: openSqliteDialog })
     items.push({
       label: '粘贴',
       action: () => pasteInto(targetDir),
@@ -828,6 +830,12 @@
       expandTo(target)
       state.expanded.add(target)
       renderTree()
+      return
+    }
+
+    /* 数据库文件：直接尝试用 SQLite 打开（不再当二进制） */
+    if (SQLITE_EXT.test(target)) {
+      await openSqliteByPath(target)
       return
     }
 
@@ -997,18 +1005,21 @@
     renderTree()
   }
 
-  async function closeTab(path) {
+  async function closeTab(path, opts = {}) {
     const idx = state.tabs.findIndex((t) => t.path === path)
     if (idx < 0) return
 
     const tab = state.tabs[idx]
-    if (tab.dirty) {
+    if (tab.dirty && !opts.skipConfirm) {
       const ok = await RPT.notify.confirm(`「${baseName(path)}」有未保存的修改，关闭？`)
       if (!ok) return
     }
 
     state.tabs.splice(idx, 1)
     if (tab.url) URL.revokeObjectURL(tab.url)
+    if (tab.kind === 'sqlite' && tab.dbId && !opts.keepSession) {
+      RPT.apiSqlite.close(tab.dbId).catch(() => {})
+    }
     if (state.active === path) {
       const next = state.tabs[idx] || state.tabs[idx - 1] || null
       state.active = next ? next.path : null
@@ -1042,7 +1053,7 @@
         },
         onMousedown: (e) => { if (e.button === 1) { e.preventDefault(); closeTab(tab.path) } },
       }, [
-        icon('file', 13),
+        tab.kind === 'sqlite' ? icon('database', 13) : icon('file', 13),
         span({ class: 'ws-tab-name' }, [baseName(tab.path)]),
         span({
           class: 'ws-tab-close',
@@ -1096,12 +1107,709 @@
     show(enc, isText)
   }
 
-  /* 图片 / 视频 / 音频 / PDF 直接渲染，其余给出口 */
+  /* ============================================================
+   * SQLite（后端 /data_server/sqlite）
+   * 路径是**工作区虚拟路径**（如 data/demo.db），不能填绝对路径。
+   * ============================================================ */
+
+  const SQLITE_EXT = /\.(db|sqlite|sqlite3)$/i
+
+  function shortId(id) {
+    return String(id || '').slice(0, 8)
+  }
+
+  /* 打开 SQLite 管理对话框：已打开列表 + 新建 / 打开 */
+  async function openSqliteDialog() {
+    closeContextMenu()
+
+    let sessions = []
+    try {
+      sessions = await RPT.apiSqlite.list()
+      if (!Array.isArray(sessions)) sessions = []
+    } catch (e) {
+      RPT.notify.error(e)
+    }
+
+    const listBox = div({ class: 'ws-sqlite-list' })
+
+    const renderList = () => {
+      listBox.innerHTML = ''
+      if (sessions.length === 0) {
+        listBox.appendChild(div({ class: 'ws-sqlite-empty text-dim text-xs' }, ['当前没有打开的数据库']))
+        return
+      }
+
+      for (const item of sessions) {
+        listBox.appendChild(div({ class: 'ws-sqlite-item' }, [
+          span({ class: 'ws-sqlite-item-path', title: item.path }, [item.path]),
+          span({ class: 'ws-sqlite-item-id' }, [`#${shortId(item.id)}`]),
+          button({ class: 'btn btn-sm', onClick: () => {
+            m.close()
+            openSqliteTab(item.id, item.path)
+          } }, ['打开控制台']),
+          button({ class: 'btn btn-sm btn-danger', onClick: async () => {
+            try {
+              await RPT.apiSqlite.close(item.id)
+              sessions = sessions.filter((s) => s.id !== item.id)
+              renderList()
+              setStatus(`已关闭数据库 ${item.path}`)
+            } catch (e) { RPT.notify.error(e) }
+          } }, ['关闭']),
+        ]))
+      }
+    }
+
+    renderList()
+
+    const pathInput = input({
+      class: 'input',
+      placeholder: '工作区虚拟路径，例如 data/demo.db',
+    })
+
+    const doCreate = async () => {
+      const path = pathInput.value.trim()
+      if (!path) { RPT.notify.toast('请填写数据库路径', 'warning'); return }
+      try {
+        const res = await RPT.apiSqlite.create(path)
+        m.close()
+        openSqliteTab(res.id, res.path)
+        /* 新库是工作区里的文件：刷新树并选中它 */
+        await loadTree()
+        expandTo(res.path)
+        state.selected = res.path
+        renderTree()
+        setStatus(`已创建 SQLite 数据库 ${res.path}`)
+      } catch (e) { RPT.notify.error(e) }
+    }
+
+    const doOpen = async () => {
+      const path = pathInput.value.trim()
+      if (!path) { RPT.notify.toast('请填写数据库路径', 'warning'); return }
+      try {
+        const res = await RPT.apiSqlite.open(path)
+        m.close()
+        openSqliteTab(res.id, res.path)
+      } catch (e) { RPT.notify.error(e) }
+    }
+
+    const m = RPT.notify.modal({
+      title: 'SQLite 数据库',
+      body: [
+        div({ class: 'form-hint' }, [
+          '路径是工作区虚拟路径（如 data/demo.db，可带子目录），不能填绝对路径；',
+          '数据库就是工作区里的一个文件（新建会自动补目录并出现在文件树里）。',
+        ]),
+        div({ class: 'ws-sqlite-dialog-row' }, [
+          pathInput,
+          button({ class: 'btn btn-sm btn-primary', onClick: doCreate }, ['新建']),
+          button({ class: 'btn btn-sm', onClick: doOpen }, ['打开']),
+        ]),
+        div({ class: 'form-label' }, ['已打开的数据库']),
+        listBox,
+      ],
+      footer: [
+        button({ class: 'btn', onClick: () => { window.open('/web/sqlite.html', '_blank', 'noopener') } }, ['打开管理页']),
+        button({ class: 'btn', onClick: () => m.close() }, ['关闭']),
+      ],
+    })
+
+    setTimeout(() => pathInput.focus(), 0)
+  }
+
+  /*
+   * 从工作区点开 .db 文件：
+   * - 先按工作区虚拟路径调 sqlite.open
+   * - 成功 → 控制台标签页
+   * - 404 / 400 → 仍然开控制台，但显示原因和出口（不再当成二进制文件）
+   */
+  async function openSqliteByPath(path) {
+    const target = normalizePath(path)
+    const existing = state.tabs.find((t) => t.kind === 'sqlite' && t.dbPath === target)
+    if (existing) {
+      activateTab(existing.path)
+      return
+    }
+
+    setStatus(`打开 SQLite ${target} ...`)
+    try {
+      const res = await RPT.apiSqlite.open(target)
+      openSqliteTab(res.id, res.path)
+    } catch (e) {
+      if (statusOf(e) === 404 || statusOf(e) === 400) {
+        openSqliteTab('', target, { error: e.message || String(e) })
+        setStatus('DataServer 没能打开这个数据库', 'is-danger')
+        return
+      }
+      setStatus('打开 SQLite 失败', 'is-danger')
+      RPT.notify.error(e)
+    }
+  }
+
+  /* 把已打开的数据库挂到一个标签页里；opts.error 用于「没能打开」的占位标签页 */
+  function openSqliteTab(id, dbPath, opts = {}) {
+    const existing = state.tabs.find((t) => t.kind === 'sqlite' && t.dbId === id && t.dbPath === dbPath)
+    if (existing) {
+      activateTab(existing.path)
+      return
+    }
+
+    const tab = {
+      path: dbPath,
+      kind: 'sqlite',
+      dbId: id,
+      dbPath,
+      sql: '',
+      result: null,
+      error: opts.error || '',
+      busy: false,
+      info: null,
+      text: '',
+      dirty: false,
+      encoding: '',
+    }
+
+    state.tabs.push(tab)
+    state.active = dbPath
+    renderTabs()
+    renderEditor()
+    if (opts.error) setStatus('SQLite 未连接', 'is-danger')
+    else setStatus(`已连接 SQLite · ${dbPath}`)
+  }
+
+  function cellText(value) {
+    if (value === null) return 'NULL'
+    if (value && typeof value === 'object') {
+      if (typeof value.$base64 === 'string') {
+        return `<BLOB ${Math.floor(value.$base64.length * 3 / 4)} bytes>`
+      }
+      try { return JSON.stringify(value) } catch { return String(value) }
+    }
+    return String(value)
+  }
+
+  function renderSqliteOutput(tab) {
+    const box = div({ class: 'ws-sqlite-output' })
+
+    if (tab.error) {
+      box.appendChild(div({ class: 'ws-sqlite-error' }, [tab.error]))
+      if (!tab.dbId) {
+        box.appendChild(div({ class: 'ws-sqlite-hint text-dim text-xs' }, [
+          '可能原因：文件不存在、不是 SQLite 数据库，或者已经被删除。' +
+          '也可以到「SQLite 数据库」管理页里新建/打开数据库，再用「SQL 控制台」连过来。',
+        ]))
+      }
+      return box
+    }
+
+    const res = tab.result
+    if (!res) {
+      box.appendChild(div({ class: 'ws-sqlite-hint text-dim text-xs' }, ['执行一条 SQL 查看结果 · Ctrl+Enter 快速执行']))
+      return box
+    }
+
+    const columns = Array.isArray(res.columns) ? res.columns : []
+    const rows = Array.isArray(res.rows) ? res.rows : []
+
+    if (columns.length > 0) {
+      const table = RPT.dom.el('table', { class: 'ws-sqlite-table' }, [
+        RPT.dom.el('thead', {}, [
+          RPT.dom.el('tr', {}, columns.map((c) => RPT.dom.el('th', {}, [String(c)]))),
+        ]),
+        RPT.dom.el('tbody', {}, rows.map((row) =>
+          RPT.dom.el('tr', {}, (Array.isArray(row) ? row : [row]).map((cell) => {
+            const text = cellText(cell)
+            return RPT.dom.el('td', {
+              class: cell === null ? 'is-null' : '',
+              title: text.length > 120 ? text : null,
+            }, [text])
+          }))
+        )),
+      ])
+      box.appendChild(div({ class: 'ws-sqlite-scroll' }, [table]))
+      box.appendChild(div({ class: 'ws-sqlite-stats text-dim text-xs' }, [
+        `${rows.length} 行 · rowcount ${res.rowcount} · lastrowid ${res.lastrowid == null ? '-' : res.lastrowid}`,
+      ]))
+      return box
+    }
+
+    box.appendChild(div({ class: 'ws-sqlite-ok' }, [
+      `执行成功 · 影响 ${res.rowcount} 行 · lastrowid ${res.lastrowid == null ? '-' : res.lastrowid}`,
+    ]))
+    return box
+  }
+
+  /* ============================================================
+   * SQLite 编辑器：文本 / 积木 两种模式（选择持久化在 localStorage）
+   * ============================================================ */
+
+  const SQL_OPS = ['=', '!=', '>', '<', '>=', '<=', 'LIKE', 'IN', 'IS NULL', 'IS NOT NULL']
+
+  function sqliteMode() {
+    const mode = RPT.storage.get(RPT.storage.keys.SQLITE_EDITOR_MODE, 'text')
+    return mode === 'blocks' ? 'blocks' : 'text'
+  }
+
+  function setSqliteMode(mode) {
+    RPT.storage.set(RPT.storage.keys.SQLITE_EDITOR_MODE, mode === 'blocks' ? 'blocks' : 'text')
+    renderEditor()
+    setStatus(mode === 'blocks' ? '已切换到积木编辑器' : '已切换到文本编辑器')
+  }
+
+  /* 积木编辑器的状态（每个标签页各自一份） */
+  function ensureBlocks(tab) {
+    if (!tab.blocks) {
+      tab.blocks = {
+        type: 'select',
+        table: '',
+        columns: '*',
+        where: [],
+        join: 'AND',
+        orderBy: '',
+        orderDir: 'ASC',
+        limit: '',
+        insertColumns: '',
+        insertValues: '',
+        setPairs: [],
+      }
+    }
+    return tab.blocks
+  }
+
+  /* 值 → SQL 字面量：数字/NULL/已加引号的按原样，其余加单引号 */
+  function sqlLiteral(value) {
+    const text = String(value == null ? '' : value).trim()
+    if (!text) return "''"
+    if (/^-?\d+(\.\d+)?$/.test(text)) return text
+    if (/^NULL$/i.test(text)) return 'NULL'
+    if (/^'.*'$/.test(text)) return text
+    return "'" + text.replace(/'/g, "''") + "'"
+  }
+
+  /* 积木状态 → SQL */
+  function buildSql(st) {
+    const table = String(st.table || '').trim()
+    const where = (st.where || []).filter((c) => String(c.column || '').trim())
+
+    const whereSql = where.length
+      ? ' WHERE ' + where.map((c) => {
+          const op = String(c.op || '=')
+          const col = String(c.column).trim()
+          return /^IS (NOT )?NULL$/i.test(op) ? `${col} ${op}` : `${col} ${op} ${sqlLiteral(c.value)}`
+        }).join(' ' + (st.join === 'OR' ? 'OR' : 'AND') + ' ')
+      : ''
+
+    if (st.type === 'insert') {
+      const cols = String(st.insertColumns || '').trim()
+      const values = String(st.insertValues || '')
+        .split(',')
+        .map((v) => sqlLiteral(v))
+        .join(', ')
+      return `INSERT INTO ${table}${cols ? ` (${cols})` : ''} VALUES (${values})`
+    }
+
+    if (st.type === 'update') {
+      const sets = (st.setPairs || [])
+        .filter((p) => String(p.column || '').trim())
+        .map((p) => `${String(p.column).trim()} = ${sqlLiteral(p.value)}`)
+        .join(', ')
+      return `UPDATE ${table} SET ${sets}${whereSql}`
+    }
+
+    if (st.type === 'delete') return `DELETE FROM ${table}${whereSql}`
+
+    let sql = `SELECT ${String(st.columns || '*').trim() || '*'} FROM ${table}`
+    sql += whereSql
+
+    const orderBy = String(st.orderBy || '').trim()
+    if (orderBy) sql += ` ORDER BY ${orderBy} ${st.orderDir === 'DESC' ? 'DESC' : 'ASC'}`
+
+    const limit = String(st.limit || '').trim()
+    if (limit) sql += ` LIMIT ${Number.isFinite(Number(limit)) ? Number(limit) : 10}`
+
+    return sql
+  }
+
+  function renderSqliteConsole(tab) {
+    if (!tab._ui) tab._ui = {}
+
+    const connected = !!tab.dbId
+    const mode = sqliteMode()
+    const output = renderSqliteOutput(tab)
+    tab._ui.output = output
+
+    const inputEl = RPT.dom.el('textarea', {
+      class: 'textarea ws-sqlite-input',
+      rows: 6,
+      spellcheck: 'false',
+      disabled: !connected,
+      placeholder: connected
+        ? '输入一条 SQL，例如 create table t(id integer primary key, name text);'
+        : '这个数据库没有连上，无法执行 SQL',
+      onInput: (e) => { tab.sql = e.target.value },
+      onKeydown: (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault()
+          runSql(tab)
+        }
+      },
+    }, [tab.sql || ''])
+
+    const runBtn = button({
+      class: 'btn btn-sm btn-primary',
+      disabled: !connected || !!tab.busy,
+      onClick: () => runSql(tab),
+    }, [tab.busy ? '执行中…' : '执行'])
+
+    const modeSwitch = div({ class: 'ws-mode-switch' }, [
+      button({
+        class: ['ws-mode-btn', mode === 'text' ? 'is-active' : ''],
+        disabled: !connected,
+        onClick: () => setSqliteMode('text'),
+      }, ['文本']),
+      button({
+        class: ['ws-mode-btn', mode === 'blocks' ? 'is-active' : ''],
+        disabled: !connected,
+        onClick: () => setSqliteMode('blocks'),
+      }, ['积木']),
+    ])
+
+    const headActions = connected
+      ? [
+          modeSwitch,
+          button({ class: 'btn btn-sm', onClick: () => {
+            tab.sql = ''
+            renderEditor()
+          } }, ['清空']),
+          button({ class: 'btn btn-sm', onClick: () => refreshSqliteSessions(tab) }, ['刷新会话']),
+          button({ class: 'btn btn-sm btn-danger', onClick: () => closeSqliteTab(tab) }, ['关闭数据库']),
+        ]
+      : [
+          button({ class: 'btn btn-sm', onClick: () => {
+            window.open('/web/sqlite.html', '_blank', 'noopener')
+          } }, [icon('external', 13), '打开管理页']),
+          button({ class: 'btn btn-sm btn-danger', onClick: () => closeTab(tab.path, { skipConfirm: true }) }, ['关闭标签页']),
+        ]
+
+    const editor = connected && mode === 'blocks' ? renderBlockEditor(tab) : inputEl
+
+    const wrap = div({ class: 'ws-sqlite' }, [
+      div({ class: 'ws-sqlite-head' }, [
+        icon('database', 15),
+        span({ class: 'ws-sqlite-path', title: tab.dbPath }, [tab.dbPath]),
+        span({ class: 'ws-sqlite-session' }, [connected ? `#${shortId(tab.dbId)}` : '未连接']),
+        div({ style: { flex: '1' } }),
+        ...headActions,
+      ]),
+      div({ class: 'ws-sqlite-body' }, [
+        editor,
+        div({ class: 'ws-sqlite-actions' }, [
+          runBtn,
+          span({ class: 'text-dim text-xs' }, [
+            connected ? (mode === 'blocks' ? '积木会实时生成 SQL，Ctrl+Enter 直接执行' : 'Ctrl+Enter 执行') : '',
+          ]),
+        ]),
+        output,
+      ]),
+    ])
+
+    return wrap
+  }
+
+  /* ---------- 积木编辑器 ---------- */
+
+  function renderBlockEditor(tab) {
+    const st = ensureBlocks(tab)
+    const wrap = div({ class: 'ws-blocks' })
+
+    const preview = RPT.dom.el('pre', { class: 'ws-sql-preview' }, [buildSql(st)])
+    tab._ui.preview = preview
+
+    /* 输入变化：只更新预览，不重建（保焦点） */
+    const refresh = () => {
+      const sql = buildSql(st)
+      tab.sql = sql
+      preview.textContent = sql
+    }
+
+    /* 结构变化（加/删/换类型）：重建 */
+    const rebuild = () => renderEditor()
+
+    const field = (labelText, control) => div({ class: 'ws-block-field' }, [
+      span({ class: 'ws-block-label' }, [labelText]),
+      control,
+    ])
+
+    const badge = (text) => span({ class: 'ws-block-badge' }, [text])
+
+    /* ---------- 语句 + 表 ---------- */
+    const typeSelect = RPT.dom.el('select', {
+      class: 'select ws-block-select',
+      onChange: (e) => { st.type = e.target.value; rebuild() },
+    }, ['select', 'insert', 'update', 'delete'].map((t) =>
+      RPT.dom.el('option', { value: t, selected: st.type === t }, [t.toUpperCase()])
+    ))
+
+    const tableInput = input({
+      class: 'input ws-block-input',
+      value: st.table,
+      placeholder: '表名',
+      onInput: (e) => { st.table = e.target.value; refresh() },
+    })
+
+    wrap.appendChild(div({ class: ['ws-block', 'is-statement'] }, [
+      badge('语句'),
+      field('类型', typeSelect),
+      field('表', tableInput),
+    ]))
+
+    /* ---------- SELECT：列 ---------- */
+    if (st.type === 'select') {
+      const colsInput = input({
+        class: 'input ws-block-input',
+        value: st.columns,
+        placeholder: '* 或 a, b',
+        onInput: (e) => { st.columns = e.target.value; refresh() },
+      })
+      wrap.appendChild(div({ class: ['ws-block', 'is-columns'] }, [
+        badge('列'),
+        colsInput,
+      ]))
+    }
+
+    /* ---------- INSERT：列 / 值 ---------- */
+    if (st.type === 'insert') {
+      const colsInput = input({
+        class: 'input ws-block-input',
+        value: st.insertColumns,
+        placeholder: 'a, b',
+        onInput: (e) => { st.insertColumns = e.target.value; refresh() },
+      })
+      const valsInput = input({
+        class: 'input ws-block-input',
+        value: st.insertValues,
+        placeholder: "1, 'text'",
+        onInput: (e) => { st.insertValues = e.target.value; refresh() },
+      })
+      wrap.appendChild(div({ class: 'ws-block' }, [badge('插入列'), colsInput]))
+      wrap.appendChild(div({ class: 'ws-block' }, [badge('值'), valsInput]))
+    }
+
+    /* ---------- UPDATE：SET 赋值 ---------- */
+    if (st.type === 'update') {
+      if (st.setPairs.length === 0) st.setPairs.push({ column: '', value: '' })
+
+      const rows = div({ class: 'ws-block-rows' })
+      st.setPairs.forEach((pair, idx) => {
+        rows.appendChild(div({ class: 'ws-block-row' }, [
+          input({
+            class: 'input ws-block-input',
+            value: pair.column,
+            placeholder: '列',
+            onInput: (e) => { pair.column = e.target.value; refresh() },
+          }),
+          span({ class: 'ws-block-eq' }, ['=']),
+          input({
+            class: 'input ws-block-input',
+            value: pair.value,
+            placeholder: '值',
+            onInput: (e) => { pair.value = e.target.value; refresh() },
+          }),
+          button({
+            class: 'btn btn-sm btn-ghost',
+            title: '删除这条赋值',
+            onClick: () => { st.setPairs.splice(idx, 1); rebuild() },
+          }, [icon('close', 12)]),
+        ]))
+      })
+
+      wrap.appendChild(div({ class: 'ws-block' }, [
+        badge('SET'),
+        rows,
+        button({ class: 'btn btn-sm', onClick: () => {
+          st.setPairs.push({ column: '', value: '' })
+          rebuild()
+        } }, ['添加赋值']),
+      ]))
+    }
+
+    /* ---------- WHERE 条件 ---------- */
+    if (st.type !== 'insert') {
+      const rows = div({ class: 'ws-block-rows' })
+
+      st.where.forEach((cond, idx) => {
+        const opSelect = RPT.dom.el('select', {
+          class: 'select ws-block-select',
+          onChange: (e) => {
+            cond.op = e.target.value
+            refresh()
+            if (/^IS (NOT )?NULL$/i.test(cond.op)) rebuild()
+          },
+        }, SQL_OPS.map((op) =>
+          RPT.dom.el('option', { value: op, selected: cond.op === op }, [op])
+        ))
+
+        const noValue = /^IS (NOT )?NULL$/i.test(String(cond.op || '='))
+
+        rows.appendChild(div({ class: 'ws-block-row' }, [
+          input({
+            class: 'input ws-block-input',
+            value: cond.column,
+            placeholder: '列',
+            onInput: (e) => { cond.column = e.target.value; refresh() },
+          }),
+          opSelect,
+          input({
+            class: 'input ws-block-input',
+            value: cond.value,
+            placeholder: noValue ? '（无需值）' : '值',
+            disabled: noValue,
+            onInput: (e) => { cond.value = e.target.value; refresh() },
+          }),
+          button({
+            class: 'btn btn-sm btn-ghost',
+            title: '删除这个条件',
+            onClick: () => { st.where.splice(idx, 1); rebuild() },
+          }, [icon('close', 12)]),
+        ]))
+      })
+
+      const joinSelect = RPT.dom.el('select', {
+        class: 'select ws-block-select',
+        onChange: (e) => { st.join = e.target.value; refresh() },
+      }, ['AND', 'OR'].map((j) =>
+        RPT.dom.el('option', { value: j, selected: st.join === j }, [j])
+      ))
+
+      wrap.appendChild(div({ class: 'ws-block' }, [
+        div({ class: 'ws-block-head' }, [
+          badge('条件'),
+          st.where.length > 1 ? joinSelect : null,
+        ]),
+        rows,
+        button({ class: 'btn btn-sm', onClick: () => {
+          st.where.push({ column: '', op: '=', value: '' })
+          rebuild()
+        } }, ['添加条件']),
+      ]))
+    }
+
+    /* ---------- SELECT：排序 / 限制 ---------- */
+    if (st.type === 'select') {
+      const orderInput = input({
+        class: 'input ws-block-input',
+        value: st.orderBy,
+        placeholder: '排序列（可空）',
+        onInput: (e) => { st.orderBy = e.target.value; refresh() },
+      })
+      const dirSelect = RPT.dom.el('select', {
+        class: 'select ws-block-select',
+        onChange: (e) => { st.orderDir = e.target.value; refresh() },
+      }, ['ASC', 'DESC'].map((d) =>
+        RPT.dom.el('option', { value: d, selected: st.orderDir === d }, [d])
+      ))
+      const limitInput = input({
+        class: 'input ws-block-input',
+        value: st.limit,
+        placeholder: '限制行数（可空）',
+        onInput: (e) => { st.limit = e.target.value; refresh() },
+      })
+
+      wrap.appendChild(div({ class: 'ws-block' }, [
+        badge('排序'),
+        field('列', orderInput),
+        field('方向', dirSelect),
+        field('LIMIT', limitInput),
+      ]))
+    }
+
+    /* ---------- 生成的 SQL ---------- */
+    wrap.appendChild(div({ class: ['ws-block', 'is-preview'] }, [
+      badge('SQL'),
+      preview,
+      div({ class: 'ws-block-actions' }, [
+        button({ class: 'btn btn-sm', onClick: () => copyText(buildSql(st)) }, ['复制 SQL']),
+        button({ class: 'btn btn-sm', onClick: () => {
+          tab.sql = buildSql(st)
+          setSqliteMode('text')
+        } }, ['载入到文本']),
+      ]),
+    ]))
+
+    return wrap
+  }
+  /* 会话可能被别处关掉：重新 list 一次，失效则提示 */
+  async function refreshSqliteSessions(tab) {
+    try {
+      const list = await RPT.apiSqlite.list()
+      const hit = Array.isArray(list) ? list.find((s) => s.id === tab.dbId) : null
+      if (!hit) {
+        tab.error = '这个数据库会话已经失效（可能被其他地方关闭了）'
+        renderEditor()
+        setStatus('数据库会话已失效', 'is-danger')
+        return
+      }
+      tab.error = ''
+      renderEditor()
+      setStatus(`会话仍有效 #${shortId(tab.dbId)}`)
+    } catch (e) { RPT.notify.error(e) }
+  }
+
+  async function runSql(tab) {
+    if (tab.busy) return
+    if (!tab.dbId) { RPT.notify.toast('这个数据库没有连上', 'warning'); return }
+
+    /* 积木模式用实时生成的 SQL；文本模式用输入框内容 */
+    const sql = String(
+      sqliteMode() === 'blocks' ? buildSql(ensureBlocks(tab)) : (tab.sql || '')
+    ).trim()
+    if (!sql) { RPT.notify.toast('请输入 SQL', 'warning'); return }
+    tab.sql = sql
+
+    tab.busy = true
+    tab.error = ''
+    if (tab._ui && tab._ui.output) {
+      tab._ui.output.replaceWith(renderSqliteOutput(tab))
+    }
+
+    try {
+      const res = await RPT.apiSqlite.execute(tab.dbId, sql)
+      tab.result = res
+      tab.error = ''
+      setStatus(`SQL 执行成功 · rowcount ${res.rowcount}`)
+    } catch (e) {
+      tab.result = null
+      tab.error = e && e.message ? e.message : String(e)
+      setStatus('SQL 执行失败', 'is-danger')
+    } finally {
+      tab.busy = false
+      const active = activeTab()
+      if (active === tab) renderEditor()
+    }
+  }
+
+  async function closeSqliteTab(tab) {
+    try {
+      await RPT.apiSqlite.close(tab.dbId)
+      setStatus(`已关闭数据库 ${tab.dbPath}`)
+    } catch (e) {
+      /* 会话已经不在了也继续关标签页 */
+      if (statusOf(e) !== 404) RPT.notify.error(e)
+    }
+    closeTab(tab.path, { skipConfirm: true })
+  }
+
+  /* 图片 / 视频 / 音频 / PDF / SQLite 直接渲染，其余给出口 */
   function renderPreview(el, tab) {
     el.innerHTML = ''
     if (!tab || (tab.kind || 'text') === 'text') return
 
     const stage = (child, cls) => div({ class: ['ws-preview-stage', cls || ''] }, [child])
+
+    if (tab.kind === 'sqlite') {
+      el.classList.add('is-sqlite')
+      el.appendChild(renderSqliteConsole(tab))
+      return
+    }
 
     if (tab.kind === 'image') {
       el.appendChild(stage(RPT.dom.el('img', {
@@ -2090,6 +2798,14 @@
         ]),
         button({
           class: 'btn btn-sm btn-ghost btn-icon',
+          title: 'SQLite 数据库',
+          'aria-label': 'SQLite 数据库',
+          onClick: openSqliteDialog,
+        }, [
+          icon('database', 15),
+        ]),
+        button({
+          class: 'btn btn-sm btn-ghost btn-icon',
           title: '上传文件',
           'aria-label': '上传文件',
           onClick: () => uploadInput.click(),
@@ -2347,8 +3063,18 @@
     }
   })
 
+  /* 支持 /web/workspace.html?sqlite=<id>&path=<db 路径> 直接打开 SQL 控制台 */
+  function openSqliteFromQuery() {
+    const params = new URLSearchParams(window.location.search)
+    const id = params.get('sqlite')
+    const dbPath = params.get('path')
+    if (!id || !dbPath) return
+    openSqliteTab(id, dbPath)
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     RPT.layout.mount('/web/workspace.html')
     render()
+    openSqliteFromQuery()
   })
 })()

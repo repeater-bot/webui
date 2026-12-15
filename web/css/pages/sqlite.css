@@ -1,0 +1,112 @@
+/*
+ * SQLite 数据库管理页
+ */
+
+@layer page {
+  .sqlite-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    padding: var(--gap);
+    min-height: 0;
+  }
+
+  .sqlite-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-sm);
+    padding: var(--gap);
+  }
+
+  .sqlite-toolbar-row {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-sm);
+    flex-wrap: wrap;
+  }
+
+  .sqlite-path-input {
+    flex: 1;
+    min-width: 320px;
+    font-family: var(--font-mono);
+  }
+
+  .sqlite-hint { max-width: 900px; }
+
+  .sqlite-list {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .sqlite-row {
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+    padding: 10px var(--gap);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sqlite-row:last-child { border-bottom: none; }
+
+  .sqlite-row:hover { background: var(--bg-tile-hover); }
+
+  .sqlite-row-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .sqlite-row-path {
+    font-size: var(--fs-sm);
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sqlite-row-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+  }
+
+  .sqlite-row-id {
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-code);
+    font-family: var(--font-mono);
+  }
+
+  .sqlite-row-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--gap-sm);
+  }
+
+  .sqlite-error {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--gap-sm);
+    padding: var(--gap);
+    border: 1px solid var(--danger);
+    border-left: 4px solid var(--danger);
+    background: var(--danger-light);
+  }
+
+  .sqlite-error-title {
+    font-weight: 600;
+    color: var(--danger);
+  }
+
+  .sqlite-error .mono {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    word-break: break-word;
+  }
+}

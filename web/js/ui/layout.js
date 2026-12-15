@@ -21,6 +21,7 @@
     'index':        { label: '主页',     path: '/web/index.html' },
     'user-space':   { label: '用户空间', path: '/web/user-space.html' },
     'workspace':    { label: '工作区',   path: '/web/workspace.html' },
+    'sqlite':       { label: 'SQLite',   path: '/web/sqlite.html' },
     'chat':         { label: '聊天',     path: '/web/generate/chat.html' },
     'image':        { label: '图片生成',  path: '/web/generate/image.html' },
     'similarity':   { label: '相似度',   path: '/web/generate/similarity.html' },
@@ -44,6 +45,7 @@
       { type: 'item', id: 'index' },
       { type: 'item', id: 'user-space' },
       { type: 'item', id: 'workspace' },
+      { type: 'item', id: 'sqlite' },
       { type: 'group', id: 'g-gen', name: '生成', collapsed: true, children: [
         { type: 'item', id: 'chat' },
         { type: 'item', id: 'image' },

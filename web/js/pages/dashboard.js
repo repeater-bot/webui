@@ -14,6 +14,7 @@
   const NAV_TILES = [
     { title: '用户空间', desc: 'Context / Prompt / Config / Nexus', href: '/web/user-space.html' },
     { title: '工作区',   desc: '虚拟文件浏览 / 读写',                 href: '/web/workspace.html' },
+    { title: 'SQLite',   desc: '服务器上的数据库会话 / SQL 控制台',   href: '/web/sqlite.html' },
     { title: '聊天',     desc: '流式对话与任务状态',                 href: '/web/generate/chat.html' },
     { title: '图片生成', desc: '图像生成',                           href: '/web/generate/image.html' },
     { title: '相似度',   desc: '两段文本的相似度',                    href: '/web/generate/similarity.html' },
